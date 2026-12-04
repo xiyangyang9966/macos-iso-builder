@@ -1,0 +1,33 @@
+name: Publish artifact as release parts
+on: workflow_dispatch
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download artifact from run 47262520228
+        uses: actions/download-artifact@v4
+        with:
+          name: artifact
+          run-id: 47262520228
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          repository: ${{ github.repository }}
+      - name: Split into <2GB parts
+        run: |
+          ls -l
+          F=$(ls -S | grep -v '^d' | head -1)
+          echo "picked: $F"
+          split -b 1900M -d -a 2 "$F" part-
+          ls -l part-*
+          sha256sum part-* > parts.sha256
+      - name: Create release and upload parts
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create tahoe-26.7.3 --repo "$GITHUB_REPOSITORY" \
+            --title "macOS Tahoe 26.7.3 DMG (split)" \
+            --notes "20.44GB raw DMG, split into 1.9GB parts" || true
+          gh release upload tahoe-26.7.3 part-* parts.sha256 \
+            --repo "$GITHUB_REPOSITORY" --clobber
