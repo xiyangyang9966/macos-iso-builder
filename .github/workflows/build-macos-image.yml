@@ -1,5 +1,8 @@
 name: Build Full Installer ISO/DMG image
 
+permissions:
+  contents: write
+
 on:
   workflow_dispatch:
     inputs:
@@ -54,17 +57,6 @@ jobs:
             exit 0
           fi
 
-          # Most users arrive directly at the Actions tab without reading the
-          # README, missing the prebuilt images in the Releases tab. Requiring
-          # a star (step 1 of the README) reduces redundant builds - and runner
-          # costs - for images that may already exist in a recent forks list.
-          #
-          # GET /repos/{owner}/{repo}/stargazers has been admin/collaborator
-          # only since 2026-06-30, and Actions' app-install token is refused
-          # even on its own repo ("Resource not accessible by integration").
-          # Ask the reverse question instead - is this repo in the actor's
-          # starred list - which is still unrestricted. Sorted newest-first,
-          # so a star made just before dispatching lands on page 1.
           FOUND=false
           PAGE=1
           while [ $PAGE -le 5 ]; do
@@ -81,12 +73,7 @@ jobs:
           if [ "$FOUND" = "true" ]; then
             echo "_build=true" >> $GITHUB_OUTPUT
           else
-            sum "## Before you build - check if someone already did it for you :point_down:" \
-                "" \
-                "Browse the **[Recent Forks List](https://github.com/LongQT-sea/macos-iso-builder/releases/latest)** - someone may have already built the macOS version you need." \
-                "" \
-                "If you still need to build your own, star this repo first [LongQT-sea/macos-iso-builder](https://github.com/LongQT-sea/macos-iso-builder) - that's step 1 in the [README](https://github.com/LongQT-sea/macos-iso-builder#how-to-use). :star:" \
-                "<br>![star](https://raw.githubusercontent.com/LongQT-sea/macos-iso-builder/main/.github/star.jpg)"
+            sum "## Before you build" "" "Star LongQT-sea/macos-iso-builder first, then re-run."
           fi
 
   build-macos-image:
@@ -103,11 +90,8 @@ jobs:
         run: |
           echo "Runner OS: $(sw_vers -productName) $(sw_vers -productVersion)"
           echo "Architecture: $(uname -m)"
-          echo ""
           df -h $(mktemp)
-          echo ""
           echo "RAM: $(top -l 1 | grep PhysMem)"
-          echo ""
           echo "CPU: $(sysctl -n machdep.cpu.brand_string)"
 
       - name: Create macOS image
@@ -120,37 +104,31 @@ jobs:
             echo "image_name=$(basename *.dmg.img)" >> $GITHUB_OUTPUT
           fi
 
-      - name: Upload artifact
-        uses: actions/upload-artifact@v7
-        with:
-          path: ${{ steps.create_image.outputs.image_name }}
-          compression-level: 0
-          retention-days: 15
-          archive: false
+      - name: Split and publish parts
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -e
+          F=$(ls -S *.dmg.img 2>/dev/null | head -1)
+          if [ -z "$F" ]; then F=$(ls -S *.iso 2>/dev/null | head -1); fi
+          echo "packing: $F"
+          ls -lh "$F"
+          split -b 1900M "$F" part-
+          ls -lh part-*
+          shasum -a 256 part-* > parts.sha256
+          cat parts.sha256
+          gh release create tahoe-parts --repo "$GITHUB_REPOSITORY" \
+            --title "macOS Tahoe split image" \
+            --notes "split parts of $F (1.9GB each)" || true
+          gh release upload tahoe-parts part-* parts.sha256 \
+            --repo "$GITHUB_REPOSITORY" --clobber
 
       - name: Summary
         if: always()
         run: |
           sum() { printf '%s\n' "$@" >> "$GITHUB_STEP_SUMMARY"; }
-
           if [ "${{ steps.create_image.outcome }}" == "failure" ]; then
-            sum "## Download macOS failed" \
-                "" \
-                "> [!WARNING]" \
-                "> This runner may have network issues. Please **re-run the workflow** to try a different runner."
+            sum "## Download macOS failed" "" "> Re-run the workflow to get a different runner."
           elif [ "${{ job.status }}" == "success" ]; then
-            if [ "${{ inputs.image_format }}" == "iso" ]; then
-              sum "## Successfully built $(basename *.iso)" \
-                  "" \
-                  "> [!Important]" \
-                  "> This ISO image is intended for creating macOS virtual machines on Proxmox VE, QEMU, and VMware."
-            else
-              sum "## Successfully built $(basename *.dmg.img)" \
-                  "" \
-                  "> [!Important]" \
-                  '> This DMG image is intended for flashing to USB drive using [Rufus](https://rufus.ie/en/#download) *(Windows)* or `dd` *(Linux)*.'
-            fi
-            sum "" \
-                "> [!TIP]" \
-                "> Enable [Cloudflare WARP](https://one.one.one.one/) for faster download from GitHub artifact."
+            sum "## Parts published" "" "Check the **Releases** page: tahoe-parts"
           fi
