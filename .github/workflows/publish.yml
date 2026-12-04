@@ -7,17 +7,18 @@ jobs:
   publish:
     runs-on: ubuntu-latest
     steps:
-      - name: Download artifact from run 47262520228
+      - name: Download artifact
         uses: actions/download-artifact@v4
         with:
-          name: artifact
+          name: macOS_Tahoe_26.7.3.dmg.img
           run-id: 47262520228
           github-token: ${{ secrets.GITHUB_TOKEN }}
           repository: ${{ github.repository }}
-      - name: Split into <2GB parts
+          path: dl
+      - name: Split into under-2GB parts
         run: |
-          ls -l
-          F=$(ls -S | grep -v '^d' | head -1)
+          ls -lR dl
+          F=$(find dl -type f -size +1G | head -1)
           echo "picked: $F"
           split -b 1900M -d -a 2 "$F" part-
           ls -l part-*
@@ -28,6 +29,6 @@ jobs:
         run: |
           gh release create tahoe-26.7.3 --repo "$GITHUB_REPOSITORY" \
             --title "macOS Tahoe 26.7.3 DMG (split)" \
-            --notes "20.44GB raw DMG, split into 1.9GB parts" || true
+            --notes "raw DMG 20.44GB, split into 1.9GB parts" || true
           gh release upload tahoe-26.7.3 part-* parts.sha256 \
             --repo "$GITHUB_REPOSITORY" --clobber
